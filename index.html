@@ -3215,19 +3215,71 @@ function slotCard(n, mode){ const m=slotMeta(n);
   return `<div class="slot-card ${m?'':'empty'}"><div class="sl-n">Slot ${n}</div>${info}<div class="sl-acts">${acts}</div></div>`; }
 
 /* ---- Modo online (sala en tu servidor) ---- */
-let ONL={url:'',code:'',pid:'',st:null,open:false,q:''};
-try{ ONL.url=localStorage.getItem('onl_url')||''; }catch(e){}
-if(location.protocol.startsWith('http')) ONL.url=location.origin;   // en la web el servidor es la propia página
+let ONL={url:'https://simulacioneschads.onrender.com',code:'',pid:'',st:null,open:false,q:'',v:0,assets:{},sent:new Set()};
+if(location.protocol.startsWith('http')) ONL.url=location.origin;
 async function onlApi(op,data){ const r=await fetch(ONL.url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op,code:ONL.code,pid:ONL.pid,...data})}); const j=await r.json(); if(j.error) throw new Error(j.error); return j; }
 async function onlDo(op,data){ try{ return await onlApi(op,data); }catch(e){ toast('Online: '+e.message); return null; } }
 async function onlEnter(op){
-  const v=id=>document.getElementById(id).value.trim(); ONL.url=v('onUrl').replace(/\/+$/,''); const name=v('onName')||'Jugador';
-  if(!/^https?:\/\//.test(ONL.url)){ toast('Pon la dirección del servidor (https://…)'); return; }
-  try{ localStorage.setItem('onl_url',ONL.url); }catch(e){}
-  ONL.code=v('onCode').toUpperCase(); const j=await onlDo(op,{name}); if(!j) return; ONL.code=j.code; ONL.pid=j.pid; ONL.st=null; onlPoll();
+  const v=id=>document.getElementById(id).value.trim(); const name=v('onName')||'Jugador'; ONL.code=v('onCode').toUpperCase();
+  toast('Conectando… el servidor puede tardar un minuto en despertar.');
+  const j=await onlDo(op,{name}); if(!j) return; ONL.code=j.code; ONL.pid=j.pid; ONL.st=null; ONL.host=op==='create'; ONL.sent=new Set(); ONL.last=''; onlFab(); onlPoll();
+  if(ONL.host){ onlClose(); state.ui.menuMode='new'; render(); toast(`Sala ${ONL.code}. Elige un slot y crea la partida.`); onlShare(); }
+  else { onlClose(); render=()=>{}; onlSpectate(); }
+}
+function onlFab(){ let b=document.getElementById('onlfab'); if(!b){ b=document.createElement('button'); b.id='onlfab'; b.className='btn small'; b.onclick=onlOpen; b.style.cssText='position:fixed;left:8px;bottom:8px;z-index:99998'; document.body.appendChild(b); } b.textContent='🌐 '+ONL.code; }
+const onlMine=e=>['onl','onlfab','onlvote','onlwait'].includes(e.id) || e.tagName==='SCRIPT' || e.tagName==='STYLE';
+const onlHash=t=>{ let h=5381; for(let i=0;i<t.length;i++) h=(h*33^t.charCodeAt(i))|0; return (h>>>0).toString(36)+'_'+t.length; };
+/* anfitrión: envía su pantalla (las imágenes viajan una sola vez) */
+async function onlShare(){
+  try{ const assets={};
+    let html=[...document.body.children].filter(e=>!onlMine(e)).map(e=>e.outerHTML).join('');
+    html=html.replace(/data:image\/[a-z+]+;(?:base64|charset=utf-8),[A-Za-z0-9+\/=%._-]{200,}/g,d=>{ const h=onlHash(d); if(!ONL.sent.has(h)) assets[h]=d; return '§'+h+'§'; });
+    const se=document.scrollingElement, sc=se.scrollTop/Math.max(1,se.scrollHeight-se.clientHeight);
+    const sig=html+'|'+sc.toFixed(2)+document.body.className+document.documentElement.className;
+    if(sig!==ONL.last){
+      let batch={}, size=0;
+      for(const [h,d] of Object.entries(assets)){ batch[h]=d; size+=d.length; if(size>2e6){ await onlApi('assets',{assets:batch}); Object.keys(batch).forEach(k=>ONL.sent.add(k)); batch={}; size=0; } }
+      if(size){ await onlApi('assets',{assets:batch}); Object.keys(batch).forEach(k=>ONL.sent.add(k)); }
+      await onlApi('snap',{snap:{html,sc,bc:document.body.className,rc:document.documentElement.className,rs:document.documentElement.getAttribute('style')||'',bs:document.body.getAttribute('style')||''}});
+      ONL.last=sig; }
+  }catch(e){}
+  setTimeout(onlShare,600);
+}
+/* amigo: copia la pantalla del anfitrión, cambiando solo lo que cambió */
+function onlMorph(a,b){
+  if(a.nodeType!==b.nodeType || a.nodeName!==b.nodeName || a.id!==b.id){ a.replaceWith(b); return; }
+  if(a.nodeType!==1){ if(a.nodeValue!==b.nodeValue) a.nodeValue=b.nodeValue; return; }
+  for(const x of [...a.attributes]) if(!b.hasAttribute(x.name)) a.removeAttribute(x.name);
+  for(const x of b.attributes) if(a.getAttribute(x.name)!==x.value) a.setAttribute(x.name,x.value);
+  const A=[...a.childNodes], B=[...b.childNodes];
+  B.forEach((n,i)=>{ if(A[i]) onlMorph(A[i],n); else a.appendChild(n); });
+  A.slice(B.length).forEach(n=>n.remove());
+}
+async function onlSpectate(){
+  try{ const j=await onlApi('see',{v:ONL.v});
+    if(j.snap){ let h=j.snap.html; const need=[...new Set([...h.matchAll(/§(\w+)§/g)].map(m=>m[1]))].filter(k=>!ONL.assets[k]);
+      if(need.length) Object.assign(ONL.assets,(await onlApi('get',{ids:need})).assets);
+      h=h.replace(/§(\w+)§/g,(m,k)=>/^data:image\//.test(ONL.assets[k]||'')?ONL.assets[k]:'');
+      const t=new DOMParser().parseFromString(h,'text/html').body;
+      t.querySelectorAll('script,iframe,object,embed,meta,link').forEach(e=>e.remove());
+      t.querySelectorAll('*').forEach(e=>[...e.attributes].forEach(x=>{ if(/^on/i.test(x.name)||/^\s*javascript:/i.test(x.value)) e.removeAttribute(x.name); }));
+      const mine=[...document.body.children].filter(e=>!onlMine(e)), nw=[...t.children];
+      nw.forEach((n,i)=>{ if(mine[i]) onlMorph(mine[i],n); else document.body.appendChild(n); }); mine.slice(nw.length).forEach(e=>e.remove());
+      document.body.className=j.snap.bc; document.documentElement.className=j.snap.rc; document.documentElement.setAttribute('style',j.snap.rs); document.body.setAttribute('style',j.snap.bs);
+      const se=document.scrollingElement; se.scrollTop=j.snap.sc*(se.scrollHeight-se.clientHeight); ONL.v=j.v; }
+  }catch(e){}
+  setTimeout(onlSpectate,600);
+}
+/* el amigo no puede tocar la partida: solo su panel online y su voto */
+['click','change','input','keydown'].forEach(ev=>window.addEventListener(ev,e=>{ if(ONL.pid && !ONL.host && !e.target.closest('#onl,#onlfab,#onlvote')){ e.stopPropagation(); e.preventDefault(); } },true));
+function onlVoteBar(){
+  const st=ONL.st, a=st&&st.ask; let el=document.getElementById('onlvote');
+  if(!a || ONL.host){ if(el) el.remove(); return; }
+  if(!el){ el=document.createElement('div'); el.id='onlvote'; el.style.cssText='position:fixed;left:50%;transform:translateX(-50%);bottom:8px;z-index:99998;background:#111;color:#fff;padding:8px;border-radius:10px;display:flex;gap:6px;align-items:center;max-width:96vw'; document.body.appendChild(el); }
+  el.innerHTML='<b>Tu voto:</b>'+[['A',a.a],['R','Réplica'],['B',a.b]].map(([v,t])=>`<button class="btn small ${a.votes[ONL.pid]===v?'primary':''}" onclick="onlDo('vote',{n:${Number(a.n)},v:'${v}'}).then(onlPoll)">${esc(t)}</button>`).join('');
 }
 async function onlPoll(){ clearTimeout(ONL.tm); if(!ONL.pid) return;
-  try{ const st=await onlApi('state'); const changed=JSON.stringify(st)!==JSON.stringify(ONL.st); ONL.st=st; if(changed){ onlDraw(); onlCount(); } }catch(e){}
+  try{ const st=await onlApi('state'); const changed=JSON.stringify(st)!==JSON.stringify(ONL.st); ONL.st=st; if(changed){ onlDraw(); onlCount(); onlVoteBar(); } }catch(e){}
   ONL.tm=setTimeout(onlPoll,1500); }
 function onlCount(){ const el=document.getElementById('onVotes'), a=ONL.st&&ONL.st.ask; if(el&&a) el.textContent=`Amigos: ${Object.keys(a.votes).length}/${Object.keys(ONL.st.players).length-1}`; }
 function onlOpen(){ ONL.open=true; onlDraw(); }
@@ -3237,12 +3289,12 @@ function onlDraw(){
   if(!el){ el=document.createElement('div'); el.id='onl'; el.style.cssText='position:fixed;inset:0;z-index:99999;overflow:auto;background:#0b0b10;color:#fff;padding:16px'; document.body.appendChild(el); }
   let h=`<button class="btn small" onclick="onlClose()">‹ Volver</button> <b>🌐 Modo online</b>`; const st=ONL.st;
   if(!ONL.pid){ const f='style="display:block;width:100%;max-width:420px;margin:8px 0;padding:10px"';
-    h+=`<input id="onUrl" ${f} placeholder="Servidor (https://….onrender.com)" value="${esc(ONL.url)}"><input id="onName" ${f} placeholder="Tu nombre"><input id="onCode" ${f} placeholder="Código (solo para unirte)">
+    h+=`<input id="onName" ${f} placeholder="Tu nombre"><input id="onCode" ${f} placeholder="Código (solo para unirte)">
     <button class="btn primary" onclick="onlEnter('create')">Crear sala</button> <button class="btn" onclick="onlEnter('join')">Unirme</button>`; }
   else if(st){ const host=ONL.pid===st.host, d=st.draft;
     h+=`<p>Sala <b>${ONL.code}</b> · ${Object.values(st.players).map(esc).join(', ')}</p>`;
-    const a=st.ask; if(a && !host) h+=`<p><b>Tu voto:</b> ${[['A',a.a],['R','Réplica'],['B',a.b]].map(([v,t])=>`<button class="btn ${a.votes[ONL.pid]===v?'primary':''}" onclick="onlDo('vote',{n:${Number(a.n)},v:'${v}'}).then(onlPoll)">${esc(t)}</button>`).join(' ')}</p>`;
-    if(host) h+=`<p><button class="btn primary" onclick="onlStart()">Repartir fichajes</button> <span class="step-note">Abre tu partida en pretemporada antes. Al jugar, tus amigos votan las batallas que veas.</span></p>`;
+    const a=st.ask; if(false) h+=`<p><b>Tu voto:</b> ${[['A',a.a],['R','Réplica'],['B',a.b]].map(([v,t])=>`<button class="btn ${a.votes[ONL.pid]===v?'primary':''}" onclick="onlDo('vote',{n:${Number(a.n)},v:'${v}'}).then(onlPoll)">${esc(t)}</button>`).join(' ')}</p>`;
+    if(host) h+=`<p><button class="btn primary" onclick="onlStart()">Repartir fichajes</button> <span class="step-note">Tus amigos ven tu pantalla. Para repartir, ponte en pretemporada.</span></p>`;
     if(d){ const mine=d.turn===ONL.pid, taken=new Set(d.picks.map(p=>p.id)), nm=id=>esc((d.pool.find(f=>f.id===id)||{}).name||'?');
       h+=`<p><b>${d.turn?(mine?'¡Tu turno!':'Turno de '+esc(st.players[d.turn])):'Reparto terminado'}</b></p>`;
       h+=d.leagues.map(l=>{ const P=d.picks.filter(p=>p.key===l.key); return `<p><b>${esc(l.name)}</b> (${P.length}/${l.free}) · ficha ${esc(st.players[d.owner[l.key]]||'')}: ${P.map(p=>nm(p.id)).join(', ')}</p>`; }).join('');
