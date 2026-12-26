@@ -13,8 +13,8 @@ const ops={
     if(d.picks.filter(p=>p.key===b.key).length>=l.free) throw 'Liga completa';
     d.picks.push({pid:b.pid,key:b.key,id:b.id}); return {}; },
   ask(b,r){ if(b.pid!==r.host) throw 'Solo el anfitrión'; r.ask={n:Date.now(), a:b.a, b:b.b, votes:{}}; return {n:r.ask.n}; },
-  vote(b,r){ if(!r.ask||r.ask.n!==b.n||!['A','B','R'].includes(b.v)) throw 'Votación cerrada'; if(b.pid!==r.host) r.ask.votes[b.pid]=b.v; return {}; },
-  close(b,r){ if(b.pid===r.host) r.ask=null; return {}; },
+  vote(b,r){ if(!r.ask||r.ask.closed||r.ask.n!==b.n||!['A','B','R'].includes(b.v)) throw 'Votación cerrada'; r.ask.votes[b.pid]=b.v; return {}; },
+  close(b,r){ if(b.pid===r.host && r.ask) r.ask.closed=true; return {}; },
   snap(b,r){ if(b.pid!==r.host) throw 'Solo el anfitrión'; r.snap=b.snap; r.v=(r.v||0)+1; return {}; },
   assets(b,r){ if(b.pid!==r.host) throw 'Solo el anfitrión'; r.assets=r.assets||{}; r.size=r.size||0;
     for(const [k,v] of Object.entries(b.assets)){ if(!r.assets[k] && r.size<6e7){ r.assets[k]=String(v); r.size+=v.length; } } return {}; },

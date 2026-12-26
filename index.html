@@ -2682,8 +2682,13 @@ function jyDay(){ JY={snap:structuredClone(state), seed:(Math.random()*2**31)|0,
 function jyKey(m){ const k=m.a+'|'+m.b; JY.n[k]=(JY.n[k]||0)+1; m.jk=k+'|'+JY.n[k]; return m.jk; }
 function jyAsk(m){
   const host=ONL.pid && ONL.st && ONL.pid===ONL.st.host; if(host) onlDo('ask',{a:fname(m.a),b:fname(m.b)});
-  return new Promise(res=>{ JY.res=async v=>{ JY.res=null; shSetBottom('');
-      if(host){ const st=await onlDo('state'); if(st&&st.ask) v=Object.values(st.ask.votes).slice(0,4).join('')+v; onlDo('close'); }
+  return new Promise(res=>{ let armed=false; JY.res=async v=>{
+      const a=ONL.st&&ONL.st.ask;
+      if(host && a && !armed && Object.keys(a.votes).filter(k=>k!==ONL.pid).length<Object.keys(ONL.st.players).length-1){ armed=true; toast('Faltan votos de amigos. Toca otra vez para cerrar sin ellos.'); return; }
+      JY.res=null; shSetBottom(''); ONL.names=null;
+      if(host){ if(a) await onlDo('vote',{n:a.n,v}); const st=await onlDo('state');
+        if(st&&st.ask){ const fr=Object.entries(st.ask.votes).filter(([k])=>k!==st.host).slice(0,4); ONL.names=fr.map(([k])=>st.players[k]).concat(st.players[st.host]); v=fr.map(x=>x[1]).join('')+v; }
+        await onlDo('close'); await onlPoll(); }
       res(v); };
     const b=(v,t)=>`<button class="btn ${v==='R'?'':'primary'}" onclick="JY.res('${v}')">${t}</button>`;
     shSetBottom(`${host?'<span id="onVotes" style="align-self:center">Amigos: 0</span>':''}<span style="align-self:center;font-weight:700">Tu voto:</span>${b('A',fnameH(m.a))}${b('R','Réplica')}${b('B',fnameH(m.b))}`); });
@@ -3224,7 +3229,7 @@ async function onlEnter(op){
   toast('Conectando… el servidor puede tardar un minuto en despertar.');
   const j=await onlDo(op,{name}); if(!j) return; ONL.code=j.code; ONL.pid=j.pid; ONL.st=null; ONL.host=op==='create'; ONL.sent=new Set(); ONL.last=''; onlFab(); onlPoll();
   if(ONL.host){ onlClose(); state.ui.menuMode='new'; render(); toast(`Sala ${ONL.code}. Elige un slot y crea la partida.`); onlShare(); }
-  else { onlClose(); render=()=>{}; onlSpectate(); }
+  else { onlClose(); render=()=>{}; const c=document.createElement('style'); c.textContent='#shBottom{visibility:hidden!important}'; document.head.appendChild(c); onlSpectate(); }
 }
 function onlFab(){ let b=document.getElementById('onlfab'); if(!b){ b=document.createElement('button'); b.id='onlfab'; b.className='btn small'; b.onclick=onlOpen; b.style.cssText='position:fixed;left:8px;bottom:8px;z-index:99998'; document.body.appendChild(b); } b.textContent='🌐 '+ONL.code; }
 const onlMine=e=>['onl','onlfab','onlvote','onlwait'].includes(e.id) || e.tagName==='SCRIPT' || e.tagName==='STYLE';
@@ -3272,15 +3277,20 @@ async function onlSpectate(){
 }
 /* el amigo no puede tocar la partida: solo su panel online y su voto */
 ['click','change','input','keydown'].forEach(ev=>window.addEventListener(ev,e=>{ if(ONL.pid && !ONL.host && !e.target.closest('#onl,#onlfab,#onlvote')){ e.stopPropagation(); e.preventDefault(); } },true));
+/* marcador en vivo: quién vota qué (anfitrión arriba, amigos abajo) */
 function onlVoteBar(){
   const st=ONL.st, a=st&&st.ask; let el=document.getElementById('onlvote');
-  if(!a || ONL.host){ if(el) el.remove(); return; }
-  if(!el){ el=document.createElement('div'); el.id='onlvote'; el.style.cssText='position:fixed;left:50%;transform:translateX(-50%);bottom:8px;z-index:99998;background:#111;color:#fff;padding:8px;border-radius:10px;display:flex;gap:6px;align-items:center;max-width:96vw'; document.body.appendChild(el); }
-  el.innerHTML='<b>Tu voto:</b>'+[['A',a.a],['R','Réplica'],['B',a.b]].map(([v,t])=>`<button class="btn small ${a.votes[ONL.pid]===v?'primary':''}" onclick="onlDo('vote',{n:${Number(a.n)},v:'${v}'}).then(onlPoll)">${esc(t)}</button>`).join('');
+  if(a && a.closed && ONL.done!==a.n){ ONL.done=a.n; setTimeout(()=>{ ONL.hide=a.n; onlVoteBar(); },7000); }
+  if(!a || ONL.hide===a.n){ if(el) el.remove(); return; }
+  if(!el){ el=document.createElement('div'); el.id='onlvote'; document.body.appendChild(el); }
+  el.style.cssText='position:fixed;left:50%;transform:translateX(-50%);z-index:2147483000;background:#111e;border:1px solid #555;color:#fff;padding:6px 10px;border-radius:10px;font-size:12px;width:max-content;max-width:96vw;text-align:center;'+(ONL.host?'top:44px;pointer-events:none':'bottom:8px');
+  const txt={A:a.a,B:a.b,R:'Réplica'};
+  el.innerHTML=`<div><b>${esc(a.a)} vs ${esc(a.b)}</b></div><div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap">${Object.entries(st.players).map(([id,n])=>`<span>${esc(n)}: <b style="color:${a.votes[id]?'#ffd54a':'#888'}">${a.votes[id]?esc(txt[a.votes[id]]):'…'}</b></span>`).join('')}</div>`
+    +(ONL.host?'':(a.closed?'<div>Votación cerrada</div>':`<div style="margin-top:4px">${['A','R','B'].map(v=>`<button class="btn small ${a.votes[ONL.pid]===v?'primary':''}" onclick="onlDo('vote',{n:${Number(a.n)},v:'${v}'}).then(onlPoll)">${esc(txt[v])}</button>`).join(' ')}</div>`));
 }
 async function onlPoll(){ clearTimeout(ONL.tm); if(!ONL.pid) return;
   try{ const st=await onlApi('state'); const changed=JSON.stringify(st)!==JSON.stringify(ONL.st); ONL.st=st; if(changed){ onlDraw(); onlCount(); onlVoteBar(); } }catch(e){}
-  ONL.tm=setTimeout(onlPoll,1500); }
+  ONL.tm=setTimeout(onlPoll,800); }
 function onlCount(){ const el=document.getElementById('onVotes'), a=ONL.st&&ONL.st.ask; if(el&&a) el.textContent=`Amigos: ${Object.keys(a.votes).length}/${Object.keys(ONL.st.players).length-1}`; }
 function onlOpen(){ ONL.open=true; onlDraw(); }
 function onlClose(){ ONL.open=false; const e=document.getElementById('onl'); if(e) e.remove(); }
@@ -4769,7 +4779,8 @@ async function shPlay(tok){
     await shWait(800*shSpeed().k); if(!alive()) return false;
     if(JY && m.jk){ const key=m.jk, third=BT().jk===key; let at=null; RR().forEach((r,x)=>r.forEach((q,y)=>{ if(q.jk===key) at=[x,y]; }));
       const v=await jyAsk(m); if(!alive()) return false; jyRevote(key, v); m=third?BT():RR()[at[0]][at[1]];
-      shStatus(`${label} · ${m.jv||''} → gana <b>${fnameH(m.result.winner)}</b>`); }
+      const who=(ONL.names||['Tú']).map((nm,i)=>{ const x=v[v.length-(ONL.names||['Tú']).length+i]; return `${esc(nm)}: ${x==='R'?'Réplica':fnameH(x==='A'?m.a:m.b)}`; }).join(' · ');
+      shStatus(`${who}<br>${m.jv||''} → gana <b>${fnameH(m.result.winner)}</b>`); await shWait(2500); if(!alive()) return false; }
     const wSlot = m.result.winner===m.a ? aSlot : bSlot, lSlot = wSlot===aSlot ? bSlot : aSlot;
     const ew=shGet(wSlot), el=shGet(lSlot);
     ea.classList.remove('fight'); eb.classList.remove('fight');
@@ -5154,6 +5165,7 @@ async function fmBattle(tok, n){
     const v=await jyAsk(m); if(!fmAlive(tok)) return false;
     if(SHOW.cut){ jyApply(m,v); const c=cur().intl['cut'+SHOW.cut]; c.w[n]=m.result.winner; save(); }
     else { jyRevote(m.jk, v); const d=fmData(); m=d.round[d.ord[n][0]]; }
+    if(ONL.names){ const th=document.querySelectorAll('.fm-judges thead .jd-th'); ONL.names.forEach((nm,i)=>{ const t=th[5-ONL.names.length+i]; if(t) t.textContent=nm; }); }
   }
   for(let j=0;j<5;j++){
     const v=m.d.v[j]; const el=document.getElementById('fmV'+j);
